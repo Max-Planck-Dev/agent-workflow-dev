@@ -30,7 +30,7 @@ HELPER=".claude/bin/maxPlanck-code-review.py"
 ```
 
 1. **Check the helper can run** — `command -v python3` must print something; if not, tell the user the code review needs python3 and stop
-2. **Ask the external reviewer** — this is the slow step, so log its PROGRESS line *before* starting. From the project root, with the Bash tool timeout set to 600000 ms:
+2. **Ask the external reviewer** — this is the slow step, so log its PROGRESS line *before* starting. From the project root, with the Bash tool timeout set to 1200000 ms:
 
    ```bash
    python3 "$HELPER" run [--story <id> | --all]

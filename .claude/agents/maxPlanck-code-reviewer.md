@@ -32,7 +32,7 @@ Every command takes `--story story-NNN` (that story only) or `--all` (every stor
 
 | Command | What it does |
 |---------|--------------|
-| `run [--story <id> \| --all]` | Asks Codex for the review and files the reports — only when the project's `codex` switch is on, which the helper checks itself. Needs **the Bash tool timeout set to 600000 ms**. If Codex cannot review, it writes nothing and exits with status 3 |
+| `run [--story <id> \| --all]` | Asks Codex for the review and files the reports — only when the project's `codex` switch is on, which the helper checks itself. Needs **the Bash tool timeout set to 1200000 ms**. If Codex cannot review, it writes nothing and exits with status 3 |
 | `brief [--story <id> \| --all]` | Prints the review brief, the files to read, the files left out and why, and the JSON schema of the answer — what you follow when you are the reviewer |
 | `file [--story <id> \| --all] [--reason '<why Codex did not review>']` | Reads your JSON answer on stdin, validates it, and files the reports. `--reason` is the `FALLBACK=` line, copied exactly |
 | `status [--story <id> \| --all]` | Prints `{sprint, story, reports: {story → verdict}, verdict}` as JSON |

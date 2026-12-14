@@ -20,7 +20,7 @@ d=$(mktemp -d) && gh repo clone Max-Planck-Dev/agent-workflow-dev "$d" && bash "
 
 The repo is public, so the plain `git clone` form needs no credentials. If it fails anyway, the usual causes are `git` missing from your `PATH`, a proxy or firewall blocking github.com, or running the command from a shell other than bash or zsh (`$(mktemp -d)` and `&&` are POSIX-shell syntax, so run it from bash or zsh, not from Windows cmd or PowerShell).
 
-The installer copies the agents, skills, hooks, and shared config into your project's `.claude/`, merges the logging hooks into your `settings.json` without touching your own hooks, and records what it installed in `.claude/maxPlanck-workflow-version.json`.
+The installer copies the agents, skills, hooks, and shared config into your project's `.claude/`, merges the logging hooks into your `settings.json` without touching your own hooks, raises the Bash timeout ceiling there to 20 minutes (`BASH_MAX_TIMEOUT_MS`, so a Codex review can run up to 19; a higher value of yours stays), and records what it installed in `.claude/maxPlanck-workflow-version.json`.
 
 ### Plugin install
 
