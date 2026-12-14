@@ -404,6 +404,17 @@ for event, wanted in workflow_hooks.items():
 
     settings["hooks"][event] = entries
 
+# A Codex review may take up to 19 minutes; Claude Code stops a Bash call at
+# 10 unless this ceiling is raised. A higher value of the project's own stays.
+BASH_MAX_TIMEOUT_MS = 1200000
+env = settings.setdefault("env", {})
+try:
+    current = int(env.get("BASH_MAX_TIMEOUT_MS", 0))
+except (TypeError, ValueError):
+    current = 0
+if current < BASH_MAX_TIMEOUT_MS:
+    env["BASH_MAX_TIMEOUT_MS"] = str(BASH_MAX_TIMEOUT_MS)
+
 with open(settings_path, "w") as f:
     json.dump(settings, f, indent=2)
     f.write("\n")
@@ -411,7 +422,7 @@ PYEOF
 }
 
 merge_hooks
-ok "Merged lifecycle + update-check hooks into settings.json"
+ok "Merged lifecycle + update-check hooks and the Bash timeout ceiling into settings.json"
 
 # ── Create directory structure ───────────────────────────
 

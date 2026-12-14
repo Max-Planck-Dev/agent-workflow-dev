@@ -1,6 +1,8 @@
 """How the pieces are wired: the config hook, and the repo's own agent files."""
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -80,6 +82,20 @@ class SourceRepoTests(unittest.TestCase):
     def test_settings_json_lists_the_hook(self):
         with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as fh:
             self.assertIn("apply-workflow-config.sh", fh.read())
+
+    def test_codex_timeout_fits_under_the_bash_ceiling_everywhere(self):
+        def read(*parts):
+            with open(os.path.join(ROOT, *parts), encoding="utf-8") as fh:
+                return fh.read()
+
+        ceiling = json.loads(read(".claude", "settings.json"))["env"]["BASH_MAX_TIMEOUT_MS"]
+        timeout_s = int(re.search(r"^CODEX_TIMEOUT_S = (\d+)", read("bin", "review_rounds.py"), re.M).group(1))
+        self.assertLess(timeout_s * 1000, int(ceiling))
+        self.assertIn(f"BASH_MAX_TIMEOUT_MS = {ceiling}", read("setup.sh"))
+        for name in ("review", "design-review", "plan-review"):
+            self.assertIn(f"timeout set to {ceiling} ms", read(".claude", "skills", f"maxPlanck-{name}", "SKILL.md"), name)
+        for name in ("code-reviewer", "design-reviewer", "plan-reviewer"):
+            self.assertIn(f"timeout set to {ceiling} ms", read(".claude", "agents", f"maxPlanck-{name}.md"), name)
 
     def test_profiles_are_well_formed(self):
         for name, preset in wc.PROFILES.items():

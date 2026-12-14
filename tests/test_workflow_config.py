@@ -230,6 +230,17 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("model: sonnet", self.read(".claude/agents/maxPlanck-architect.md"))
         self.assertNotIn("NOTICE", out)
 
+    def test_install_raises_the_bash_ceiling_without_lowering_or_dropping_settings(self):
+        path = os.path.join(self.target, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        for existing, expected in ((None, "1200000"), ("600000", "1200000"), ("junk", "1200000"), ("1800000", "1800000")):
+            env = {"KEEP": "me", **({"BASH_MAX_TIMEOUT_MS": existing} if existing else {})}
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"env": env}, fh)
+            self.install()
+            self.assertEqual(json.loads(self.read(".claude/settings.json"))["env"],
+                             {"KEEP": "me", "BASH_MAX_TIMEOUT_MS": expected}, existing)
+
     def test_profile_nacho_install_applies_models_and_warns_about_codex(self):
         out = self.install("--profile", "nacho")
         self.assertEqual(json.loads(self.read(".claude/maxPlanck-config.json")), {"profile": "nacho"})

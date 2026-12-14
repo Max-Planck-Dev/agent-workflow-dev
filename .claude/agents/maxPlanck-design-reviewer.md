@@ -28,7 +28,7 @@ Either way a helper script does the filing, and you never decide whether a propo
 
 | Command | What it does |
 |---------|--------------|
-| `run` | Asks Codex for the review and files the round — only when the project's `codex` switch is on, which the helper checks itself. Needs **the Bash tool timeout set to 600000 ms**; Codex can take several minutes. If Codex cannot review, it writes nothing and exits with status 3 |
+| `run` | Asks Codex for the review and files the round — only when the project's `codex` switch is on, which the helper checks itself. Needs **the Bash tool timeout set to 1200000 ms**; Codex can take several minutes. If Codex cannot review, it writes nothing and exits with status 3 |
 | `brief` | Prints the review brief for the current round, the documents to read, the JSON schema of the answer, and the round number — what you follow when you are the reviewer |
 | `file --round <N> [--reason '<why Codex did not review>']` | Reads your JSON answer on stdin, validates it, and files the round. `<N>` is the round `brief` printed; `--reason` is the `FALLBACK=` line, copied exactly |
 | `file --unavailable --reason '<why>'` | Files a round that no reviewer could complete |
