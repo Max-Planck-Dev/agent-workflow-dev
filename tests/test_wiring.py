@@ -228,7 +228,7 @@ class StoryLoopWiringTests(unittest.TestCase):
 
     def test_switch_requires_plan_and_the_helper_lists_the_loop_phases(self):
         self.assertEqual(wc.REQUIRES["story-loop"], ("plan",))
-        on = dict(wc.PROFILES["nacho"]["features"])
+        on = {**wc.PROFILES["nacho"]["features"], "plan": True, "plan-review": True, "story-loop": True}
         self.assertEqual(wc.order(on)[2], ["plan", "plan-review", "develop", "review"])
         on["plan-review"] = False
         self.assertEqual(wc.order(on)[2], ["plan", "develop", "review"])

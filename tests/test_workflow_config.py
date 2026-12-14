@@ -82,14 +82,14 @@ class DefaultProfileTests(ConfigCase):
 
 
 class NachoProfileTests(ConfigCase):
-    def test_profile_nacho_turns_on_every_switch_and_adds_the_phases(self):
+    def test_profile_nacho_turns_on_review_gate_and_codex_but_not_the_plan_phases(self):
         code, out = self.run("profile", "nacho")
         self.assertEqual(code, 0, out)
         self.assertIn("NOTICE=", out)
         kv = self.kv(self.run("features")[1])
-        self.assertEqual(kv["ORDER"], "kickoff ux design design-review plan plan-review develop review gate audit infra test sprint")
-        self.assertEqual(kv["CHANGE_ORDER"], "kickoff design design-review plan plan-review develop review gate audit test sprint")
-        self.assertEqual(kv["PER_STORY"], "plan plan-review develop review")
+        self.assertEqual(kv["ORDER"], "kickoff ux design design-review develop review gate audit infra test sprint")
+        self.assertEqual(kv["CHANGE_ORDER"], "kickoff design design-review develop review gate audit test sprint")
+        self.assertEqual(kv["PER_STORY"], "")
         self.assertEqual(kv["codex"], "on")
 
     def test_profile_nacho_applies_its_models_and_ignores_roles_not_installed(self):
@@ -97,6 +97,7 @@ class NachoProfileTests(ConfigCase):
         self.assertEqual(self.model_of("architect"), "fable")
         self.assertEqual(self.model_of("developer"), "opus")
         self.assertEqual(self.model_of("qa-tester"), "sonnet")
+        self.assertEqual(self.model_of("code-reviewer"), "opus")
         self.assertNotIn("WARNING", out)  # tech-lead etc. are preset entries, not user overrides
         self.assertIn("maxPlanck-architect: sonnet → fable", out)
 
