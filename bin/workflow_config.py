@@ -64,13 +64,14 @@ PROFILES: Dict[str, dict] = {
         "features": {f: False for f in FEATURES},
         "models": {"default": "sonnet", "agents": {}},
     },
-    # Nacho's setup: every phase he added, Codex reviews, his model choices.
+    # Nacho's setup: design review and the integration gate on, no plan phases,
+    # Codex reviews (Claude on opus as the fallback), Fable designs, sonnet for the light phases, opus elsewhere.
     "nacho": {
-        "features": {f: True for f in FEATURES},
-        "models": {"default": "sonnet", "agents": {
-            "architect": "fable", "tech-lead": "fable",
-            "developer": "opus", "design-reviewer": "opus", "plan-reviewer": "opus",
-            "code-reviewer": "opus", "security": "opus", "devops": "opus",
+        "features": {**{f: True for f in FEATURES}, "plan": False, "plan-review": False, "story-loop": False},
+        "models": {"default": "opus", "agents": {
+            "architect": "fable",
+            "product-owner": "sonnet", "ux-designer": "sonnet",
+            "qa-tester": "sonnet", "scrum-master": "sonnet", "release-manager": "sonnet",
         }},
     },
 }

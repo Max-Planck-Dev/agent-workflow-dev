@@ -13,7 +13,7 @@ user-invocable: true
 
 The user wants to see or change how the workflow runs in this project: which **profile** it follows, which **feature switches** are on, and which **Claude model** each agent runs on. All of it lives in `.claude/maxPlanck-config.json`, which names a profile and records only the overrides. The helper script owns that file and the `model:` lines of the agent files — you never edit either by hand.
 
-Profiles are presets. `default` is the documented ten-agent pipeline with nothing extra; `nacho` turns on every optional phase (design review, plan, plan review, per-story loop, integration gate, design system at kickoff) and Codex reviews, with its own model choices. `profiles` lists what is installed.
+Profiles are presets. `default` is the documented ten-agent pipeline with nothing extra; `nacho` turns on the design review, the integration gate, the design system at kickoff and Codex reviews (Claude as the fallback), leaves the plan phases off, and runs the Architect on fable, the product owner, UX designer, QA tester, scrum master and release manager on sonnet, and every other agent on opus. `profiles` lists what is installed.
 
 ## The helper
 
