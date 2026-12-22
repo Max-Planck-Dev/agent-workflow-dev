@@ -326,6 +326,76 @@ class HelperTests(unittest.TestCase):
             self.assertIs(run2, run)
 
 
+
+
+class ParallelLanesTests(unittest.TestCase):
+    """Switch `parallel`: infra and test run side by side after the audit."""
+
+    HEAD = [
+        "[2026-10-01 10:00:00] PIPELINE | Agent: orchestrator | Full pipeline started (sprint 03): Lanes",
+        "[2026-10-01 10:00:01] PIPELINE | Agent: orchestrator | Profile default | Order: kickoff ux design develop review audit infra test sprint | Lanes: infra test",
+        "[2026-10-01 10:20:00] START | Agent: maxPlanck-security",
+        "[2026-10-01 10:24:00] STOP | Agent: maxPlanck-security",
+        "[2026-10-01 10:24:01] PIPELINE | Agent: orchestrator | Phase audit finished → routing to infra + test | Reason: CLEAR; infra and test run side by side",
+        "[2026-10-01 10:24:05] START | Agent: maxPlanck-devops",
+        "[2026-10-01 10:24:06] START | Agent: maxPlanck-qa-tester",
+        "[2026-10-01 10:25:00] PROGRESS | Agent: maxPlanck-devops | 2/9 | Reading ISRs",
+        "[2026-10-01 10:25:30] PROGRESS | Agent: maxPlanck-qa-tester | 1/6 | Reading stories",
+    ]
+    JOIN = [
+        "[2026-10-01 10:28:00] STOP | Agent: maxPlanck-devops",
+        "[2026-10-01 10:40:00] STOP | Agent: maxPlanck-qa-tester",
+        "[2026-10-01 10:40:01] PIPELINE | Agent: orchestrator | Phase infra finished → routing to test | Reason: READY",
+        "[2026-10-01 10:40:02] PIPELINE | Agent: orchestrator | Phase test finished → routing to sprint | Reason: all tests pass",
+        "[2026-10-01 10:40:10] START | Agent: maxPlanck-scrum-master",
+    ]
+
+    def parse(self, lines, now):
+        return pd.parse_log([l + "\n" for l in lines], "maxPlanck", now=ts(now))
+
+    def test_both_lane_agents_stay_open(self):
+        run = self.parse(self.HEAD, "2026-10-01 10:26:00")
+        self.assertEqual(run.lanes, ["infra", "test"])
+        self.assertEqual([s.agent for s in run.open_sessions()], ["maxPlanck-devops", "maxPlanck-qa-tester"])
+        self.assertEqual({s.agent: s.progress[0] for s in run.open_sessions()}, {"maxPlanck-devops": 2, "maxPlanck-qa-tester": 1})
+        self.assertEqual((run.phases["infra"].status, run.phases["test"].status), ("running", "running"))
+        self.assertEqual(run.phases["audit"].status, "done")
+        self.assertEqual(run.loops, [])
+
+    def test_join_closes_both_and_moves_on(self):
+        run = self.parse(self.HEAD + self.JOIN, "2026-10-01 10:41:00")
+        self.assertEqual([s.agent for s in run.open_sessions()], ["maxPlanck-scrum-master"])
+        self.assertEqual((run.phases["infra"].status, run.phases["test"].status), ("done", "done"))
+        self.assertEqual((run.phases["infra"].runs, run.phases["test"].runs), (1, 1))
+        self.assertEqual(run.phases["sprint"].status, "running")
+        self.assertEqual(run.loops, [])
+
+    def test_the_routing_line_alone_declares_the_lanes(self):
+        lines = [l.replace(" | Lanes: infra test", "") for l in self.HEAD]
+        run = self.parse(lines, "2026-10-01 10:26:00")
+        self.assertEqual(run.lanes, ["infra", "test"])
+        self.assertEqual(len(run.open_sessions()), 2)
+
+    def test_without_lanes_a_new_agent_still_ends_the_previous_one(self):
+        lines = [l.replace(" | Lanes: infra test", "").replace("infra + test", "infra") for l in self.HEAD]
+        run = self.parse(lines, "2026-10-01 10:26:00")
+        self.assertEqual(run.lanes, [])
+        self.assertEqual([s.agent for s in run.open_sessions()], ["maxPlanck-qa-tester"])
+
+    def test_a_non_lane_agent_closes_the_lanes(self):
+        run = self.parse(self.HEAD + ["[2026-10-01 10:30:00] START | Agent: maxPlanck-developer"], "2026-10-01 10:31:00")
+        self.assertEqual([s.agent for s in run.open_sessions()], ["maxPlanck-developer"])
+
+    def test_render_shows_both_agents(self):
+        run = self.parse(self.HEAD, "2026-10-01 10:26:00")
+        frame = "\n".join(pd.render(run, 80, 60, color=False))
+        self.assertIn("devops", frame)
+        self.assertIn("qa-tester", frame)
+        self.assertIn("Reading ISRs", frame)
+        self.assertIn("Reading stories", frame)
+        data = json.loads(pd.model_to_json(run, None))
+        self.assertEqual(len(data["current_agents"]), 2)
+
 if __name__ == "__main__":
     unittest.main()
 

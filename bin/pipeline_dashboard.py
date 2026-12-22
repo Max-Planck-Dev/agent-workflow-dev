@@ -88,7 +88,7 @@ COMPLETE_RE = re.compile(
 )
 ROUTE_RE = re.compile(
     r"^Phase ([\w-]+)(?: \(([^)]*)\))? (finished|force-advanced) (?:→|->) routing to ([\w-]+)(?: \(([^)]*)\))?"
-    r"(?: \| Reason: (.*))?$"
+    r"(?: \+ ([\w-]+))?(?: \| Reason: (.*))?$"
 )
 # With the story-loop switch, plan, plan-review, develop and review run once
 # per story: the orchestrator announces the stories, and tags those phases'
@@ -100,7 +100,10 @@ PER_STORY = ("plan", "plan-review", "develop", "review")
 SKIP_RE = re.compile(r"^Phase ([\w-]+) skipped(?: \| Reason: (.*))?$")
 # Logged by the orchestrators right after the start line: the project's
 # profile and the phase order this run will follow.
-PROFILE_RE = re.compile(r"^Profile ([\w-]+) \| Order: ([\w -]+?)\s*$")
+# With the parallel switch the line also names the phases that run side by
+# side — `| Lanes: infra test` — and the routing line into them names both:
+# `Phase audit finished → routing to infra + test`.
+PROFILE_RE = re.compile(r"^Profile ([\w-]+) \| Order: ([\w -]+?)\s*(?:\| Lanes: ([\w -]*?)\s*)?$")
 PROGRESS_RE = re.compile(r"^(\d+)/(\d+)\s*\|\s*(.*?)(?:\s*\| Output: (.*))?$")
 NAMESPACE_RE = re.compile(r"^[a-z0-9_-]+:")
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -170,6 +173,7 @@ class Run:
     history: Dict[str, List[float]] = field(default_factory=dict)  # phase -> past run durations (all runs in the log)
     stories: List[str] = field(default_factory=list)  # in order: announced, or as first seen in routing lines
     current_story: Optional[str] = None
+    lanes: List[str] = field(default_factory=list)  # phases whose agents may run at the same time
     story_runs: Dict[str, Dict[str, int]] = field(default_factory=dict)  # story -> phase -> finished runs
 
     def story_index(self) -> Optional[Tuple[int, int]]:
@@ -183,6 +187,10 @@ class Run:
             if s.stop_ts is None and not s.noise:
                 return s
         return None
+
+    def open_sessions(self) -> List[AgentSession]:
+        """Every workflow agent running now, oldest first: one, or one per lane."""
+        return [s for s in self.agent_sessions if s.stop_ts is None and not s.noise]
 
     def current_phase(self) -> Optional[str]:
         for name in self.order:
@@ -340,10 +348,14 @@ def parse_log(lines, prefix: str = DEFAULT_PREFIX, now: Optional[float] = None, 
                     if rest:
                         _open_session(run, name).events.append((t, "START", rest.split(" | Output:")[0].strip()))
                     continue
-                # Workflow agents run one at a time: a new one means the previous ended.
-                _close_sessions(run, t, all_workflow=True)
-                run.agent_sessions.append(AgentSession(agent=name, start_ts=t))
+                # Workflow agents run one at a time: a new one means the previous
+                # ended — except lane phases, whose agents run side by side.
                 phase = _phase_of_agent(name)
+                for sess in run.agent_sessions:
+                    if sess.stop_ts is None and not sess.noise and not (
+                            phase in run.lanes and _phase_of_agent(sess.agent) in run.lanes):
+                        sess.stop_ts = t
+                run.agent_sessions.append(AgentSession(agent=name, start_ts=t))
                 if phase and run.order and run.completed_ts is None:
                     # A follow-up agent after completion is shown as a session
                     # but does not rewrite the finished run's phase record.
@@ -467,6 +479,7 @@ def _apply_pipeline(run: Run, t: float, rest: str) -> None:
             run.phases[run.order[0]].status = "queued"
         run.transitions, run.loops, run.agent_sessions = [], [], []
         run.stories, run.current_story, run.story_runs = [], None, {}
+        run.lanes = []
         return
 
     m = STORIES_RE.match(rest)
@@ -480,10 +493,11 @@ def _apply_pipeline(run: Run, t: float, rest: str) -> None:
     if m and run.kind:
         # Recorded before any phase runs, so the order can be rebuilt whole.
         # Only phases the dashboard knows are taken, in the orchestrator's order.
-        name, order = m.groups()
+        name, order, lanes = m.groups()
         phases = [canon_phase(p) for p in order.split()]
         phases = [p for p in phases if p in CANONICAL]
         if phases:
+            run.lanes = [p for p in (canon_phase(x) for x in (lanes or "").split()) if p in phases]
             run.profile = name
             run.order = phases
             run.optional = sorted(OPTIONAL.get(run.kind, set()) & set(phases))
@@ -504,8 +518,12 @@ def _apply_pipeline(run: Run, t: float, rest: str) -> None:
 
     m = ROUTE_RE.match(rest)
     if m:
-        src, note, verb, dst, dst_note, reason = m.groups()
+        src, note, verb, dst, dst_note, also, reason = m.groups()
         src, dst = canon_phase(src), canon_phase(dst)
+        also = canon_phase(also) if also else None
+        if also:
+            # A routing line into two phases is itself the statement that they run together.
+            run.lanes = sorted(set(run.lanes) | {dst, also}, key=lambda p: CANONICAL.index(p) if p in CANONICAL else len(CANONICAL))
         story = _story_in(note)
         next_story = _story_in(dst_note)
         for s in (story, next_story):
@@ -540,9 +558,11 @@ def _apply_pipeline(run: Run, t: float, rest: str) -> None:
                 for skipped in run.order[si + 1:di]:
                     if run.phases[skipped].status in ("pending", "queued"):
                         run.phases[skipped].status = "skipped"
-        dps = _ensure_phase(run, dst)
-        if dps.status != "running":
-            dps.status = "queued"
+        for nxt in (dst, also):
+            if nxt:
+                dps = _ensure_phase(run, nxt)
+                if dps.status != "running":
+                    dps.status = "queued"
         return
 
     m = SKIP_RE.match(rest)
@@ -997,9 +1017,9 @@ def build_sections(run: Run, heartbeat: Optional[dict], width: int, tail_n: int)
         alternates["phases"] = compact
 
     # Current agent
-    sess = run.current_session()
+    latest = run.current_session()
     lines = []
-    if sess:
+    for sess in run.open_sessions():
         name = short_agent(sess.agent, run.prefix)
         lines.append([(name, "bold"), (f"  {fmt_dur(now - sess.start_ts)}", "yellow")])
         bw = min(20, max(4, width - 16))
@@ -1014,7 +1034,7 @@ def build_sections(run: Run, heartbeat: Optional[dict], width: int, tail_n: int)
                 lines.extend(wrapped([(bar(pct, 100, bw), "dim"), (f" ~{pct:>2}% ", "bold")], basis, "dim", width))
             else:
                 lines.append([(bar(0, 1, bw), "dim"), ("   ?% no PROGRESS reported yet", "dim")])
-        if heartbeat and heartbeat.get("path"):
+        if sess is latest and heartbeat and heartbeat.get("path"):
             hb = f"tools {heartbeat['tool_count']}"
             if heartbeat.get("last_tool"):
                 hb += f" · last {heartbeat['last_tool']}"
@@ -1023,7 +1043,7 @@ def build_sections(run: Run, heartbeat: Optional[dict], width: int, tail_n: int)
             lines.append([(hb, "dim")])
         for ts, action, text in sess.events[-3:]:
             lines.extend(wrapped([("▸ ", "dim"), (f"{action} ", "magenta")], text, None, width))
-    elif run.state in ("running", "stale"):
+    if not lines and run.state in ("running", "stale"):
         lines.append([("waiting for next agent…", "dim")])
     if lines:
         sections.append(("agent", lines))
@@ -1199,6 +1219,7 @@ def model_to_json(run: Run, heartbeat: Optional[dict]) -> str:
     data["current_phase"] = run.current_phase()
     sess = run.current_session()
     data["current_agent"] = dataclasses.asdict(sess) if sess else None
+    data["current_agents"] = [dataclasses.asdict(s) for s in run.open_sessions()]
     data["heartbeat"] = heartbeat
     return json.dumps(data, indent=2, default=str)
 

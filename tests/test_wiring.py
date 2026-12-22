@@ -104,6 +104,36 @@ class SourceRepoTests(unittest.TestCase):
             self.assertTrue(wc.MODEL_RE.match(preset["models"]["default"]), name)
 
 
+
+
+class ParallelLanesTests(unittest.TestCase):
+    """The parallel switch: infra and test side by side, nothing else."""
+
+    def read(self, rel):
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_feeling_lucky_gates_the_lanes_on_the_switch(self):
+        text = self.read(".claude/skills/maxPlanck-feeling-lucky/SKILL.md")
+        self.assertIn("## Parallel Lanes *(parallel)*", text)
+        self.assertIn("`LANES=`", text)
+        self.assertIn("routing to infra + test", text)
+        self.assertIn("| Lanes: <LANES, space separated>", text)
+        self.assertIn('"parallel": true', text)
+        # Dispatched by role, each told to follow its phase skill; the lanes are the helper's.
+        for role, phase in (("devops", "infra"), ("qa-tester", "test")):
+            self.assertIn(f"`maxPlanck-{role}`, prompt: `Read .claude/skills/maxPlanck-{phase}/SKILL.md", text)
+        self.assertEqual(wc.lanes(wc.PROFILES["default"]["features"]), ["infra", "test"])
+        self.assertEqual(wc.lanes({**wc.PROFILES["default"]["features"], "parallel": False}), [])
+
+    def test_the_run_never_asks_and_adds_no_phase(self):
+        text = self.read(".claude/skills/maxPlanck-feeling-lucky/SKILL.md")
+        section = text.split("## Parallel Lanes *(parallel)*")[1].split("\n## ")[0]
+        self.assertNotIn("AskUserQuestion", section)
+        self.assertNotIn("ask the user", section.lower())
+        off = {**wc.PROFILES["default"]["features"], "parallel": False}
+        self.assertEqual(wc.order(off), wc.order(wc.PROFILES["default"]["features"]))
+
 if __name__ == "__main__":
     unittest.main()
 
