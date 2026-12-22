@@ -14,7 +14,7 @@ This skill deliberately has no `context: fork` / `agent:` binding: it is an **or
 
 0. **Brownfield check** — if the project contains source code at the project root **or in any direct child directory** (a project may be several independently-buildable folders rather than one) but no `docs/prd.md`, stop and recommend `/maxPlanck-adopt` first: the founding docs must describe what exists before the pipeline can judge code against them.
 1. Read `docs/sprints/.current-sprint` (create it containing `01` if missing). If the current sprint folder `docs/sprints/sprint-<NN>/` already contains a `sprint-summary.md`, the prior cycle closed — increment the counter. Call the result `<NN>`; every routing check below refers to `docs/sprints/sprint-<NN>/` only.
-2. **Read the profile** — run `python3 .claude/bin/maxPlanck-config.py features` from the project root. It prints the project's profile, the phase order this run follows (`ORDER=`), and one `<switch>=on|off` line per feature. If the helper does not exist (a plugin install), the profile is `default`, every switch is `off`, and `ORDER` is the default order below. Keep the switches for the whole run: a profile change mid-sprint never alters a pipeline already running.
+2. **Read the profile** — run `python3 .claude/bin/maxPlanck-config.py features` from the project root. It prints the project's profile, the phase order this run follows (`ORDER=`), the phases that run side by side (`LANES=`, empty when the `parallel` switch is off), and one `<switch>=on|off` line per feature. If the helper does not exist (a plugin install), the profile is `default`, every switch is `off`, and `ORDER` is the default order below. Keep the switches for the whole run: a profile change mid-sprint never alters a pipeline already running.
 3. Create `docs/sprints/sprint-<NN>/pipeline-state.json` (or resume it if it exists and is unfinished):
 
 ```json
@@ -22,7 +22,7 @@ This skill deliberately has no `context: fork` / `agent:` binding: it is an **or
   "sprint": "NN",
   "started": "<timestamp>",
   "profile": "default",
-  "features": { "design-system": false, "design-review": false, "plan": false, "plan-review": false, "story-loop": false, "integration-gate": false, "codex": false },
+  "features": { "design-system": false, "design-review": false, "plan": false, "plan-review": false, "story-loop": false, "integration-gate": false, "codex": false, "parallel": true },
   "phase_runs": { "kickoff": 0, "ux": 0, "design": 0, "develop": 0, "review": 0, "security": 0, "devops": 0, "test": 0, "sprint": 0 },
   "verdicts": { "review": null, "security": null, "devops": null, "test": null },
   "unresolved": []
@@ -31,7 +31,7 @@ This skill deliberately has no `context: fork` / `agent:` binding: it is an **or
 
 `profile` and `features` are what the helper printed; `phase_runs` and `verdicts` get a key for every phase in `ORDER`. With the `story-loop` switch, `stories` gets one entry per story as the loop reaches it — `"story-003": { "phase_runs": { "plan": 0, "plan-review": 0, "develop": 0, "review": 0 }, "verdicts": { "plan-review": null, "review": null } }` — and `current_story` names the one in progress; the sprint-level `develop` / `review` counters then count only the fix passes after the loop. When resuming, use the recorded `profile` and `features`, never the current config. A state file written before profiles existed has neither key: treat it as `default` with every switch off. Update the file after every phase (increment the run count, record verdicts, append unresolved failures). If a pipeline is interrupted and re-run in the same sprint, resume from this file instead of starting at zero.
 
-4. Log the pipeline start, **with the goal of this run in one line** (the project idea or feature from the command arguments or conversation; for a sprint continuing existing work, the sprint's focus). The dashboard shows this line as the run's title. Right after it, log the profile and the order, copied from the helper's `PROFILE=` and `ORDER=` lines (the dashboard builds its phase list from this line):
+4. Log the pipeline start, **with the goal of this run in one line** (the project idea or feature from the command arguments or conversation; for a sprint continuing existing work, the sprint's focus). The dashboard shows this line as the run's title. Right after it, log the profile and the order, copied from the helper's `PROFILE=` and `ORDER=` lines (the dashboard builds its phase list from this line). When `LANES=` is not empty, end the line with ` | Lanes: <LANES, space separated>` — that is how the dashboard knows two agents may be open at once:
 
 ```bash
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] PIPELINE | Agent: orchestrator | Full pipeline started (sprint <NN>): <goal in one line>" >> logs/agent-workflow.log
@@ -65,7 +65,7 @@ After each phase, read the relevant output to decide the next step. **Freshness 
 | `maxPlanck-develop` | Component paths per the `## Components` table in `docs/architecture.md`; *(integration-gate)* the Developer's `VERDICT` lines in this run's slice of the log | **`integration-gate=off`:** actually run each changed component's own build command from its own directory; advance to `maxPlanck-review` only when every changed component builds, otherwise re-run `maxPlanck-develop`. **`integration-gate=on`:** do not run builds yourself — read the lines after the last routing line into develop: `grep 'VERDICT | Agent: maxPlanck-developer |'`. Every changed component with `check PASS` and focused tests `PASS` or `NONE` → `maxPlanck-review`; a `FAIL`, or a changed component without a line → re-run `maxPlanck-develop` (`Reason: <component> check FAIL` / `no VERDICT for <component>`). |
 | `maxPlanck-review` | the `**Verdict:**` lines of `docs/sprints/sprint-<NN>/reviews/*.md` (`python3 .claude/bin/maxPlanck-code-review.py status --all` prints them as JSON) | If **APPROVED** → next phase (`gate` when the switch is on, else `maxPlanck-audit`). If **NEEDS CHANGES** → `maxPlanck-develop`, telling it which review files to address. If no report was written this run (NOTHING REVIEWED) → `maxPlanck-develop`. Who reviewed — Codex or Claude — is decided inside the skill; put it in the routing reason. |
 | `gate` *(integration-gate)* | only the `GATE=` and `COMPONENT=` lines of `python3 .claude/bin/maxPlanck-gate.py run` (Bash timeout 600000 ms) | Not a phase skill: run the helper yourself from the project root. It builds every in-scope component that is not `infra` once (its `Build` command, from its directory, `CI=1`) and appends an attempt to `docs/sprints/sprint-<NN>/integration-gate.md`; increment `phase_runs.gate` and record `verdicts.gate`. `GATE=PASS` → `maxPlanck-audit`, logged `Phase gate finished → routing to audit \| Reason: GATE=PASS (api, web)`. `GATE=FAIL` → `maxPlanck-develop` (`maxPlanck-develop all` with the story loop) with the report as the work order: `Phase gate finished → routing to develop \| Reason: GATE=FAIL (<failing component IDs>); work order docs/sprints/sprint-<NN>/integration-gate.md`; the fix goes on as usual (review, then the gate again). A second `GATE=FAIL` in the sprint → force-advance to `maxPlanck-audit` and append `"integration-gate: FAIL after 2 attempts (<ids>)"` to `unresolved` (next command `/maxPlanck-develop all`). Exit status 2 → log the `ERROR=`, append `"integration-gate: not run (<error>)"`, → `maxPlanck-audit`. |
-| `maxPlanck-audit` | `docs/sprints/sprint-<NN>/security-report.md` | If **CLEAR** or **WARNINGS** → `maxPlanck-infra`. If **CRITICAL FINDINGS** → `maxPlanck-develop`, telling it to fix the report's critical findings. |
+| `maxPlanck-audit` | `docs/sprints/sprint-<NN>/security-report.md` | If **CLEAR** or **WARNINGS** → `maxPlanck-infra` (**`parallel=on`:** → the infra and test lanes together, see Parallel Lanes below). If **CRITICAL FINDINGS** → `maxPlanck-develop`, telling it to fix the report's critical findings. |
 | `maxPlanck-infra` | `docs/devops/deployment.md` | If **READY** → `maxPlanck-test`. If **BLOCKED** → record `"devops: BLOCKED (<deferred P0 ISRs>)"` in `pipeline-state.json` `unresolved`, then advance to `maxPlanck-test` (infra blockers should not stall app QA — but they are never dropped). |
 | `maxPlanck-test` | `docs/sprints/sprint-<NN>/test-plans/` | If **all tests pass** → `maxPlanck-sprint`. If **tests fail** → `maxPlanck-develop`, telling it which test reports to fix from. |
 | `maxPlanck-sprint` | `docs/sprints/sprint-<NN>/sprint-summary.md` | Pipeline complete. |
@@ -92,6 +92,28 @@ Then, for each story `<S>` in that order, set `current_story` and route by this 
 | `maxPlanck-review <S>` | `docs/sprints/sprint-<NN>/reviews/<S>-review.md` (its `**Verdict:**` line) | If **APPROVED** and `<S>` is not the last entry of `## Story Order` → `maxPlanck-plan <S+1>` (`Reason: APPROVED — next story`). If **APPROVED** and `<S>` is the last → the next phase after the loop (`gate` when that switch is on, else `maxPlanck-audit`; `Reason: APPROVED — last story`). If **NEEDS CHANGES** → `maxPlanck-develop <S>`, telling it which review file to address. If no report was written for `<S>` → `maxPlanck-develop <S>`. |
 
 **Sprint-level fix passes.** When the audit, QA or the integration gate sends the work back, the whole sprint is in play, not one story: invoke `maxPlanck-develop all` (the Developer works from the reports, builds nothing new), then `maxPlanck-review all` (every story with code is re-reviewed; APPROVED → the `gate` when that switch is on, then the audit; NEEDS CHANGES → `maxPlanck-develop all`). These runs count in the sprint-level `phase_runs.develop` / `phase_runs.review`, carry no story in their routing lines, and never go through `maxPlanck-plan`. The `maxPlanck-audit` and `maxPlanck-test` rows above route to `maxPlanck-develop all` while this switch is on.
+
+## Parallel Lanes *(parallel)*
+
+With the `parallel` switch on — it is on in every profile unless the project turned it off; without the helper it is off — the phases on the helper's `LANES=` line (`infra test`) run at the same time instead of one after the other. Nothing else in the pipeline is ever run in parallel. They qualify because neither depends on the other: DevOps reads the security report and writes the infra component, the CI workflows and `docs/devops/deployment.md`; QA reads the stories and the code and writes test files and `docs/sprints/sprint-<NN>/test-plans/`; and a BLOCKED deployment never stopped QA from running. It is the same two agents doing the same work, so it costs no more than running them in a row.
+
+**Starting them.** After a CLEAR or WARNINGS audit, log one routing line that names both, then start both agents **in a single message** with the Agent tool — not the Skill tool, whose calls run one after the other — and not in the background:
+
+```bash
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] PIPELINE | Agent: orchestrator | Phase audit finished → routing to infra + test | Reason: <verdict>; infra and test run side by side" >> logs/agent-workflow.log
+```
+
+- `maxPlanck-devops`, prompt: `Read .claude/skills/maxPlanck-infra/SKILL.md and carry out that phase for sprint <NN>.`
+- `maxPlanck-qa-tester`, prompt: `Read .claude/skills/maxPlanck-test/SKILL.md and carry out that phase for sprint <NN>.`
+
+Exactly these two agents, never a third, and never two of the same role. If the Agent tool is not available, or either agent could not be started, run `maxPlanck-infra` and then `maxPlanck-test` as with the switch off and say so in the routing reason.
+
+**When both have returned.** Increment `phase_runs` for both and apply each phase's own row of the table, infra first, logging the two lines in this order:
+
+1. `Phase infra finished → routing to test | Reason: READY` — or, on **BLOCKED**, record `"devops: BLOCKED (<deferred P0 ISRs>)"` in `unresolved` exactly as the infra row says and log the same line with that reason.
+2. The test row decides what comes next: all tests pass → `Phase test finished → routing to sprint`; tests fail → `Phase test finished → routing to develop`, telling the Developer which test reports to fix from.
+
+After a fix pass the pipeline comes back through the audit, and the lanes run again like any re-run; Loop Protection counts each phase on its own.
 
 ## Loop Protection
 
