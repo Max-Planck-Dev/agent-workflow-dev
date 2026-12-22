@@ -59,8 +59,23 @@ class DefaultProfileTests(ConfigCase):
         self.assertEqual(kv["ORDER"], "kickoff ux design develop review audit infra test sprint")
         self.assertEqual(kv["CHANGE_ORDER"], "kickoff design develop review audit test sprint")
         self.assertEqual(kv["PER_STORY"], "")
+        self.assertEqual(kv["LANES"], "infra test")
         for name in wc.FEATURES:
-            self.assertEqual(kv[name], "off", name)
+            self.assertEqual(kv[name], "on" if name == "parallel" else "off", name)
+
+    def test_parallel_switch_names_the_lanes_and_leaves_the_order_alone(self):
+        before = self.kv(self.run("features")[1])
+        self.assertEqual((before["parallel"], before["LANES"]), ("on", "infra test"))
+        code, out = self.run("set", "parallel=off")
+        self.assertEqual(code, 0, out)
+        kv = self.kv(self.run("features")[1])
+        self.assertEqual(kv["parallel"], "off")
+        self.assertEqual(kv["LANES"], "")
+        for key in ("ORDER", "CHANGE_ORDER", "PER_STORY"):
+            self.assertEqual(kv[key], before[key], key)
+        self.assertNotIn("parallel", wc.EXTERNAL)
+        for name, preset in wc.PROFILES.items():
+            self.assertTrue(preset["features"]["parallel"], name)
 
     def test_init_creates_the_default_config_once(self):
         code, out = self.run("init")
@@ -75,21 +90,21 @@ class DefaultProfileTests(ConfigCase):
         self.assertEqual((code, out), (0, ""))
         self.assertEqual(self.model_of("architect"), "sonnet")
 
-    def test_the_default_profile_is_every_switch_off_and_sonnet(self):
+    def test_the_default_profile_is_only_parallel_on_and_sonnet(self):
         preset = wc.PROFILES["default"]
-        self.assertFalse(any(preset["features"].values()))
+        self.assertEqual([f for f, on in preset["features"].items() if on], ["parallel"])
         self.assertEqual(preset["models"], {"default": "sonnet", "agents": {}})
 
 
 class NachoProfileTests(ConfigCase):
-    def test_profile_nacho_turns_on_every_switch_and_adds_the_phases(self):
+    def test_profile_nacho_turns_on_review_gate_and_codex_but_not_the_plan_phases(self):
         code, out = self.run("profile", "nacho")
         self.assertEqual(code, 0, out)
         self.assertIn("NOTICE=", out)
         kv = self.kv(self.run("features")[1])
-        self.assertEqual(kv["ORDER"], "kickoff ux design design-review plan plan-review develop review gate audit infra test sprint")
-        self.assertEqual(kv["CHANGE_ORDER"], "kickoff design design-review plan plan-review develop review gate audit test sprint")
-        self.assertEqual(kv["PER_STORY"], "plan plan-review develop review")
+        self.assertEqual(kv["ORDER"], "kickoff ux design design-review develop review gate audit infra test sprint")
+        self.assertEqual(kv["CHANGE_ORDER"], "kickoff design design-review develop review gate audit test sprint")
+        self.assertEqual(kv["PER_STORY"], "")
         self.assertEqual(kv["codex"], "on")
 
     def test_profile_nacho_applies_its_models_and_ignores_roles_not_installed(self):
@@ -97,6 +112,7 @@ class NachoProfileTests(ConfigCase):
         self.assertEqual(self.model_of("architect"), "fable")
         self.assertEqual(self.model_of("developer"), "opus")
         self.assertEqual(self.model_of("qa-tester"), "sonnet")
+        self.assertEqual(self.model_of("code-reviewer"), "opus")
         self.assertNotIn("WARNING", out)  # tech-lead etc. are preset entries, not user overrides
         self.assertIn("maxPlanck-architect: sonnet → fable", out)
 
@@ -229,6 +245,17 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("apply-workflow-config.sh", self.read(".claude/settings.json"))
         self.assertIn("model: sonnet", self.read(".claude/agents/maxPlanck-architect.md"))
         self.assertNotIn("NOTICE", out)
+
+    def test_install_raises_the_bash_ceiling_without_lowering_or_dropping_settings(self):
+        path = os.path.join(self.target, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        for existing, expected in ((None, "1200000"), ("600000", "1200000"), ("junk", "1200000"), ("1800000", "1800000")):
+            env = {"KEEP": "me", **({"BASH_MAX_TIMEOUT_MS": existing} if existing else {})}
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"env": env}, fh)
+            self.install()
+            self.assertEqual(json.loads(self.read(".claude/settings.json"))["env"],
+                             {"KEEP": "me", "BASH_MAX_TIMEOUT_MS": expected}, existing)
 
     def test_profile_nacho_install_applies_models_and_warns_about_codex(self):
         out = self.install("--profile", "nacho")

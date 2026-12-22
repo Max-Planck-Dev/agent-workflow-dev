@@ -1,6 +1,8 @@
 """How the pieces are wired: the config hook, and the repo's own agent files."""
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -81,12 +83,71 @@ class SourceRepoTests(unittest.TestCase):
         with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as fh:
             self.assertIn("apply-workflow-config.sh", fh.read())
 
+    def test_write_guard_is_wired_and_doc_owners_can_edit(self):
+        def read(*parts):
+            with open(os.path.join(ROOT, *parts), encoding="utf-8") as fh:
+                return fh.read()
+
+        for parts in ((".claude", "settings.json"), (".claude-plugin", "hooks.json")):
+            entries = json.loads(read(*parts))["hooks"]["PreToolUse"]
+            self.assertEqual([e["matcher"] for e in entries], ["Write|Edit"], parts)
+            self.assertTrue(entries[0]["hooks"][0]["command"].endswith("log-agent-lifecycle.sh GUARD"), parts)
+        self.assertIn('command_hook("log-agent-lifecycle.sh", "GUARD", matcher="Write|Edit")', read("setup.sh"))
+        # Whoever revises a living document needs Edit: the guard refuses Write over one.
+        for role in ("product-owner", "ux-designer", "architect", "tech-lead", "scrum-master", "devops"):
+            tools = re.search(r"^tools: (.*)$", read(".claude", "agents", f"maxPlanck-{role}.md"), re.M).group(1)
+            self.assertIn("Edit", tools.split(", "), role)
+
+    def test_codex_timeout_fits_under_the_bash_ceiling_everywhere(self):
+        def read(*parts):
+            with open(os.path.join(ROOT, *parts), encoding="utf-8") as fh:
+                return fh.read()
+
+        ceiling = json.loads(read(".claude", "settings.json"))["env"]["BASH_MAX_TIMEOUT_MS"]
+        timeout_s = int(re.search(r"^CODEX_TIMEOUT_S = (\d+)", read("bin", "review_rounds.py"), re.M).group(1))
+        self.assertLess(timeout_s * 1000, int(ceiling))
+        self.assertIn(f"BASH_MAX_TIMEOUT_MS = {ceiling}", read("setup.sh"))
+        for name in ("review", "design-review", "plan-review"):
+            self.assertIn(f"timeout set to {ceiling} ms", read(".claude", "skills", f"maxPlanck-{name}", "SKILL.md"), name)
+        for name in ("code-reviewer", "design-reviewer", "plan-reviewer"):
+            self.assertIn(f"timeout set to {ceiling} ms", read(".claude", "agents", f"maxPlanck-{name}.md"), name)
+
     def test_profiles_are_well_formed(self):
         for name, preset in wc.PROFILES.items():
             self.assertEqual(set(preset["features"]), set(wc.FEATURES), name)
             self.assertFalse(wc.unmet(preset["features"]), name)
             self.assertTrue(wc.MODEL_RE.match(preset["models"]["default"]), name)
 
+
+
+
+class ParallelLanesTests(unittest.TestCase):
+    """The parallel switch: infra and test side by side, nothing else."""
+
+    def read(self, rel):
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_feeling_lucky_gates_the_lanes_on_the_switch(self):
+        text = self.read(".claude/skills/maxPlanck-feeling-lucky/SKILL.md")
+        self.assertIn("## Parallel Lanes *(parallel)*", text)
+        self.assertIn("`LANES=`", text)
+        self.assertIn("routing to infra + test", text)
+        self.assertIn("| Lanes: <LANES, space separated>", text)
+        self.assertIn('"parallel": true', text)
+        # Dispatched by role, each told to follow its phase skill; the lanes are the helper's.
+        for role, phase in (("devops", "infra"), ("qa-tester", "test")):
+            self.assertIn(f"`maxPlanck-{role}`, prompt: `Read .claude/skills/maxPlanck-{phase}/SKILL.md", text)
+        self.assertEqual(wc.lanes(wc.PROFILES["default"]["features"]), ["infra", "test"])
+        self.assertEqual(wc.lanes({**wc.PROFILES["default"]["features"], "parallel": False}), [])
+
+    def test_the_run_never_asks_and_adds_no_phase(self):
+        text = self.read(".claude/skills/maxPlanck-feeling-lucky/SKILL.md")
+        section = text.split("## Parallel Lanes *(parallel)*")[1].split("\n## ")[0]
+        self.assertNotIn("AskUserQuestion", section)
+        self.assertNotIn("ask the user", section.lower())
+        off = {**wc.PROFILES["default"]["features"], "parallel": False}
+        self.assertEqual(wc.order(off), wc.order(wc.PROFILES["default"]["features"]))
 
 if __name__ == "__main__":
     unittest.main()
@@ -228,7 +289,7 @@ class StoryLoopWiringTests(unittest.TestCase):
 
     def test_switch_requires_plan_and_the_helper_lists_the_loop_phases(self):
         self.assertEqual(wc.REQUIRES["story-loop"], ("plan",))
-        on = dict(wc.PROFILES["nacho"]["features"])
+        on = {**wc.PROFILES["nacho"]["features"], "plan": True, "plan-review": True, "story-loop": True}
         self.assertEqual(wc.order(on)[2], ["plan", "plan-review", "develop", "review"])
         on["plan-review"] = False
         self.assertEqual(wc.order(on)[2], ["plan", "develop", "review"])

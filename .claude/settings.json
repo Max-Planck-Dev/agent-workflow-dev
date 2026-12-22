@@ -1,5 +1,19 @@
 {
+  "env": {
+    "BASH_MAX_TIMEOUT_MS": "1200000"
+  },
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/log-agent-lifecycle.sh GUARD"
+          }
+        ]
+      }
+    ],
     "SubagentStart": [
       {
         "hooks": [

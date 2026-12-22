@@ -360,11 +360,16 @@ settings_path = sys.argv[1]
 # existed) are removed so they don't produce agent-less log lines.
 LEGACY_KEY = "$CLAUDE_AGENT_NAME"
 
-def command_hook(script, *args):
+def command_hook(script, *args, matcher=None):
     command = " ".join(['"$CLAUDE_PROJECT_DIR"/.claude/hooks/' + script, *args])
-    return script, {"hooks": [{"type": "command", "command": command}]}
+    entry = {"hooks": [{"type": "command", "command": command}]}
+    if matcher:
+        entry = {"matcher": matcher, **entry}
+    return script, entry
 
 workflow_hooks = {
+    # The write guard: file ownership for the workflow's documents.
+    "PreToolUse": [command_hook("log-agent-lifecycle.sh", "GUARD", matcher="Write|Edit")],
     "SubagentStart": [command_hook("log-agent-lifecycle.sh", "START")],
     "SubagentStop": [command_hook("log-agent-lifecycle.sh", "STOP")],
     "SessionStart": [
@@ -404,6 +409,17 @@ for event, wanted in workflow_hooks.items():
 
     settings["hooks"][event] = entries
 
+# A Codex review may take up to 19 minutes; Claude Code stops a Bash call at
+# 10 unless this ceiling is raised. A higher value of the project's own stays.
+BASH_MAX_TIMEOUT_MS = 1200000
+env = settings.setdefault("env", {})
+try:
+    current = int(env.get("BASH_MAX_TIMEOUT_MS", 0))
+except (TypeError, ValueError):
+    current = 0
+if current < BASH_MAX_TIMEOUT_MS:
+    env["BASH_MAX_TIMEOUT_MS"] = str(BASH_MAX_TIMEOUT_MS)
+
 with open(settings_path, "w") as f:
     json.dump(settings, f, indent=2)
     f.write("\n")
@@ -411,7 +427,7 @@ PYEOF
 }
 
 merge_hooks
-ok "Merged lifecycle + update-check hooks into settings.json"
+ok "Merged lifecycle + update-check hooks and the Bash timeout ceiling into settings.json"
 
 # ── Create directory structure ───────────────────────────
 

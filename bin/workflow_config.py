@@ -11,18 +11,19 @@ models — and records only what it overrides, in `.claude/maxPlanck-config.json
 A fresh default install is `{"profile": "default"}`. Everything not in the
 file resolves from the preset, so a project on a profile gains that profile's
 new features when the workflow is updated, while a project on `default` never
-gains anything. `default` is the ten-agent pipeline exactly as documented.
+gains a phase or an agent. `default` is the ten-agent pipeline as documented;
+its only switch that is on, `parallel`, runs infra and test side by side.
 
 Feature switches gate what the orchestrators run (design review, plan phase,
-per-story loop, integration gate, design system at kickoff) and whether a
-review may use the OpenAI Codex CLI. Agent models are written into the
+per-story loop, integration gate, design system at kickoff, infra and test
+side by side) and whether a review may use the OpenAI Codex CLI. Agent models are written into the
 `model:` line of the installed agent files — Claude Code reads a subagent's
 model from nowhere else — at install time and at every session start.
 
 Commands (all take --root, default $CLAUDE_PROJECT_DIR or the cwd):
 
     features            KEY=value lines: PROFILE, ORDER, CHANGE_ORDER, PER_STORY,
-                        and one line per switch. What the orchestrators read.
+                        LANES, and one line per switch. What the orchestrators read.
     show                table of every switch and agent model with its source
     profiles            the known profile names, one per line
     init [--profile P]  create the config (default profile) if absent; with
@@ -52,25 +53,27 @@ from typing import Dict, List, Optional, Tuple
 # Rewritten to the chosen prefix by setup.sh, like every other workflow file.
 PREFIX = "maxPlanck"
 
-FEATURES = ("design-system", "design-review", "plan", "plan-review", "story-loop", "integration-gate", "codex")
+FEATURES = ("design-system", "design-review", "plan", "plan-review", "story-loop", "integration-gate", "codex", "parallel")
 REQUIRES = {"plan-review": ("plan",), "story-loop": ("plan",)}
 # Switches that let project material reach a third-party service. Turning one
 # on is the project's explicit consent (CONTRIBUTING.md rule 3).
 EXTERNAL = ("codex",)
 
 PROFILES: Dict[str, dict] = {
-    # Brian's pipeline, byte for byte: ten agents, no extra phase, sonnet everywhere.
+    # Brian's pipeline: ten agents, no extra phase, sonnet everywhere. The one
+    # switch it turns on, `parallel`, changes when infra and test run, not what runs.
     "default": {
-        "features": {f: False for f in FEATURES},
+        "features": {**{f: False for f in FEATURES}, "parallel": True},
         "models": {"default": "sonnet", "agents": {}},
     },
-    # Nacho's setup: every phase he added, Codex reviews, his model choices.
+    # Nacho's setup: design review and the integration gate on, no plan phases,
+    # Codex reviews (Claude on opus as the fallback), Fable designs, sonnet for the light phases, opus elsewhere.
     "nacho": {
-        "features": {f: True for f in FEATURES},
-        "models": {"default": "sonnet", "agents": {
-            "architect": "fable", "tech-lead": "fable",
-            "developer": "opus", "design-reviewer": "opus", "plan-reviewer": "opus",
-            "code-reviewer": "opus", "security": "opus", "devops": "opus",
+        "features": {**{f: True for f in FEATURES}, "plan": False, "plan-review": False, "story-loop": False},
+        "models": {"default": "opus", "agents": {
+            "architect": "fable",
+            "product-owner": "sonnet", "ux-designer": "sonnet",
+            "qa-tester": "sonnet", "scrum-master": "sonnet", "release-manager": "sonnet",
         }},
     },
 }
@@ -222,6 +225,17 @@ def order(flags: Dict[str, bool]) -> Tuple[List[str], List[str], List[str]]:
     return full, change, per_story
 
 
+def lanes(flags: Dict[str, bool]) -> List[str]:
+    """Phases of the full pipeline that run side by side (switch `parallel`).
+
+    Only phases that neither read nor write each other's output qualify, so the
+    run costs the same agents and the same tokens, in less time. Infra and test
+    are the pair: QA never waits on the deployment verdict, and DevOps never
+    reads a test report. A change request has no infra phase, so no lanes.
+    """
+    return ["infra", "test"] if flags["parallel"] else []
+
+
 # ── Commands ─────────────────────────────────────────────
 
 
@@ -233,6 +247,7 @@ def cmd_features(root: str) -> int:
     print(f"ORDER={' '.join(full)}")
     print(f"CHANGE_ORDER={' '.join(change)}")
     print(f"PER_STORY={' '.join(per_story)}")
+    print(f"LANES={' '.join(lanes(flags))}")
     for name in FEATURES:
         print(f"{name}={'on' if flags[name] else 'off'}")
     return 0

@@ -63,7 +63,7 @@ from typing import Dict, List, Optional, Tuple
 # Rewritten to the chosen prefix by setup.sh, like every other workflow file.
 PREFIX = "maxPlanck"
 
-CODEX_TIMEOUT_S = 570  # under the 10-minute ceiling of the calling Bash tool
+CODEX_TIMEOUT_S = 1140  # under the 20-minute Bash ceiling setup.sh sets (BASH_MAX_TIMEOUT_MS)
 GIT_TIMEOUT_S = 20
 MAX_ROUNDS = 2  # a plan is re-reviewed once at most
 RECHECK_SEVERITIES = ("CRITICAL", "HIGH")
