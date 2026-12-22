@@ -126,6 +126,92 @@ class HookTests(unittest.TestCase):
         self.assertTrue(self.log_lines()[-1].endswith("STOP | Agent: unknown"))
         self.assertEqual(self.events(), [])
 
+    # ── Write guard (GUARD, from PreToolUse on Write | Edit) ──
+
+    def doc(self, rel, text="x\n"):
+        path = os.path.join(self.tmp, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+        return path
+
+    def guard(self, agent, tool, rel, **kw):
+        payload = self.payload(tool_name=tool, tool_input={"file_path": os.path.join(self.tmp, rel)}, **kw)
+        if agent:
+            payload["agent_type"] = agent
+        else:
+            payload.pop("agent_id")
+        out = self.hook("GUARD", payload).stdout.strip()
+        if not out:
+            return None
+        decision = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(decision["hookEventName"], "PreToolUse")
+        self.assertEqual(decision["permissionDecision"], "deny")
+        return decision["permissionDecisionReason"]
+
+    def test_guard_lets_an_agent_write_its_own_documents(self):
+        self.assertIsNone(self.guard("maxPlanck-product-owner", "Write", "docs/prd.md"))
+        self.assertIsNone(self.guard("maxPlanck-product-owner", "Write", "docs/stories/story-004.md"))
+        self.assertIsNone(self.guard("maxPlanck-architect", "Write", "docs/architecture.md"))
+        self.assertIsNone(self.guard("maxPlanck-qa-tester", "Write", "docs/sprints/sprint-02/test-plans/story-001-tests.md"))
+        self.assertIsNone(self.guard("maxPlanck-tech-lead", "Write", "docs/sprints/sprint-02/plans/story-001-plan.md"))
+        self.assertIsNone(self.guard("maxPlanck-security", "Write", "docs/sprints/.current-sprint"))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "logs")))  # a silent pass writes nothing
+
+    def test_guard_refuses_another_agents_document(self):
+        self.doc("docs/prd.md")
+        for tool in ("Write", "Edit"):
+            reason = self.guard("maxPlanck-architect", tool, "docs/prd.md")
+            self.assertIn("docs/prd.md is not one of the maxPlanck-architect agent's files", reason)
+        self.assertIsNotNone(self.guard("maxPlanck-developer", "Edit", "docs/architecture.md"))
+        self.assertIsNotNone(self.guard("maxPlanck-code-reviewer", "Write", "docs/sprints/sprint-02/reviews/story-001-review.md"))
+        self.assertIsNotNone(self.guard("maxPlanck-qa-tester", "Write", "docs/sprints/sprint-02/security-report.md"))
+        refused = [e for e in self.events() if e["event"] == "write-refused"]
+        self.assertEqual(len(refused), 5)
+        self.assertEqual(refused[0]["agent"], "maxPlanck-architect")
+
+    def test_guard_refuses_write_over_an_existing_living_document(self):
+        for agent, rel in (("maxPlanck-product-owner", "docs/prd.md"), ("maxPlanck-product-owner", "docs/stories/story-001.md"),
+                           ("maxPlanck-architect", "docs/architecture.md"), ("maxPlanck-ux-designer", "docs/ux/story-001-design.md"),
+                           ("maxPlanck-devops", "docs/devops/deployment.md")):
+            self.assertIsNone(self.guard(agent, "Write", rel), rel)  # creating it is fine
+            self.doc(rel)
+            self.assertIn("change it with the Edit tool", self.guard(agent, "Write", rel), rel)
+            self.assertIsNone(self.guard(agent, "Edit", rel), rel)
+        # A sprint artifact is not a living document: its owner may rewrite it.
+        self.doc("docs/sprints/sprint-02/sprint-summary.md")
+        self.assertIsNone(self.guard("maxPlanck-scrum-master", "Write", "docs/sprints/sprint-02/sprint-summary.md"))
+
+    def test_guard_scrum_master_may_only_edit_a_story(self):
+        self.doc("docs/stories/story-001.md")
+        self.assertIsNone(self.guard("maxPlanck-scrum-master", "Edit", "docs/stories/story-001.md"))
+        self.assertIsNotNone(self.guard("maxPlanck-scrum-master", "Write", "docs/stories/story-001.md"))
+        self.assertIsNotNone(self.guard("maxPlanck-scrum-master", "Write", "docs/stories/story-009.md"))
+        self.assertIsNotNone(self.guard("maxPlanck-scrum-master", "Edit", "docs/prd.md"))
+
+    def test_guard_leaves_everything_else_alone(self):
+        self.doc("docs/prd.md")
+        self.assertIsNone(self.guard(None, "Write", "docs/prd.md"))  # the main session
+        self.assertIsNone(self.guard("Explore", "Write", "docs/prd.md"))
+        self.assertIsNone(self.guard("maxPlanck-developer", "Write", "src/app.ts"))
+        self.assertIsNone(self.guard("maxPlanck-developer", "Write", "docs/site/intro.md"))  # the project's own docs
+        self.assertIsNone(self.guard("maxPlanck-developer", "Write", "api/docs/prd.md"))
+        self.assertIsNone(self.guard("maxPlanck-intern", "Edit", "docs/prd.md"))  # a role the table does not know: no ownership to check
+        self.assertEqual(self.hook("GUARD", "not json at all").stdout, "")
+        self.assertEqual(self.hook("GUARD", self.payload(agent_type="maxPlanck-architect", tool_name="Write")).stdout, "")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "logs")))
+
+    def test_guard_resolves_the_agent_from_its_start_stamp_and_namespace(self):
+        self.doc("docs/prd.md")
+        self.hook("START", self.payload(agent_type="maxplanck:maxPlanck-architect", agent_id="a9"))
+        payload = self.payload(agent_id="a9", tool_name="Edit", tool_input={"file_path": "docs/prd.md"}, cwd=self.tmp)
+        self.assertIn("permissionDecision", self.hook("GUARD", payload).stdout)
+
+    def test_guard_follows_a_symlink_to_the_document(self):
+        self.doc("docs/prd.md")
+        os.symlink(os.path.join(self.tmp, "docs"), os.path.join(self.tmp, "d"))
+        self.assertIsNotNone(self.guard("maxPlanck-architect", "Edit", "d/prd.md"))
+
     def test_auto_open_once_inside_herdr(self):
         shim_dir = os.path.join(self.tmp, "shim")
         os.makedirs(shim_dir)

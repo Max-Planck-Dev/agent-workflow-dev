@@ -35,6 +35,8 @@ Product Owner → UX Designer → Architect → Developer → Code Reviewer → 
 
 **File ownership is strict** — agents must only write to their designated directories. Exceptions, both explicit and narrow: (1) `logs/agent-workflow.log` — all agents append to it; (2) the Scrum Master updates the single `**Status:**` line in `docs/stories/story-NNN.md` files.
 
+For the documents under `docs/`, a **write guard** holds agents to this: a `PreToolUse` hook on `Write` and `Edit` (the `GUARD` event of `.claude/hooks/log-agent-lifecycle.sh`) refuses a workflow agent's write to a workflow document another agent owns, and refuses a `Write` over a living document that already exists — living documents are changed with `Edit`, so a section is never lost to a regenerated file. Each refusal is recorded in `logs/pipeline-events.jsonl`. It judges only workflow agents and only the workflow's own folders under `docs/`; the main session, source code and writes made through Bash are outside it.
+
 ## Living Documents vs. Sprint Artifacts
 
 Knowledge must compound across cycles — nothing is regenerated from scratch.

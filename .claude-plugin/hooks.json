@@ -1,6 +1,17 @@
 {
-  "description": "Lifecycle logging for the agent workflow: START/STOP lines per subagent into the project's logs/agent-workflow.log, plus machine events in logs/pipeline-events.jsonl for the pipeline dashboard (which opens itself as a herdr pane when Claude runs inside herdr). The version-check hook is intentionally absent — plugin installs update through the plugin system.",
+  "description": "Lifecycle logging for the agent workflow: START/STOP lines per subagent into the project's logs/agent-workflow.log, plus machine events in logs/pipeline-events.jsonl for the pipeline dashboard (which opens itself as a herdr pane when Claude runs inside herdr). A write guard on Write and Edit holds each workflow agent to the documents it owns and refuses a Write over a living document that already exists. The version-check hook is intentionally absent — plugin installs update through the plugin system.",
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/.claude/hooks/log-agent-lifecycle.sh GUARD"
+          }
+        ]
+      }
+    ],
     "SubagentStart": [
       {
         "hooks": [

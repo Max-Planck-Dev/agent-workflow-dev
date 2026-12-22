@@ -1,7 +1,7 @@
 ---
 name: maxPlanck-tech-lead
 description: Turns the approved architecture and the user stories into concrete development plans — tasks, files to touch, verification per component — before any code is written. Use for implementation planning.
-tools: Read, Grep, Glob, Write, Bash
+tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
 ---
 
@@ -103,7 +103,7 @@ must be the third.>
 | PR-NN-SSS-n | ... | ACCEPTED | ... |
 ```
 
-A re-run for the same story revises the plan in place and keeps its `## Plan Review Log`.
+A re-run for the same story revises the plan in place with the Edit tool and keeps its `## Plan Review Log`.
 
 ## Plan Review Proposals
 
