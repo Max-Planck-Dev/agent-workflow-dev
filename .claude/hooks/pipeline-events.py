@@ -6,6 +6,10 @@ with the event name (START | STOP) as argv[1] and the hook payload as JSON on
 stdin. It never fails the hook: every step is wrapped, and the exit code is
 always 0.
 
+A third event, GUARD, comes from PreToolUse on Write and Edit: the write guard
+(see "Write guard" below). It answers with a deny decision on stdout or with
+nothing, and it too always exits 0.
+
 It writes two layers:
 
 1. The human log line the rest of the workflow already relies on:
@@ -24,6 +28,7 @@ happens in a detached child process (`--auto-open`) so the hook returns
 immediately.
 """
 
+import fnmatch
 import glob
 import json
 import os
@@ -455,6 +460,137 @@ def spawn_auto_open(root: str) -> None:
         pass
 
 
+# ── Write guard (PreToolUse on Write | Edit) ─────────────
+#
+# File ownership is a rule of the workflow (.claude/CLAUDE.md); this is what
+# holds a workflow agent to it for the documents under docs/. Two refusals:
+#
+#   1. Write over a living document that already exists. A living document is
+#      changed with Edit, so a section the agent did not mean to touch cannot
+#      be lost by regenerating the file.
+#   2. Any write to a workflow document that belongs to another agent.
+#
+# It only ever judges workflow agents writing inside the workflow's own docs
+# folders. The main session, other subagents, source code and anything else
+# under docs/ are never refused, and neither is anything the guard cannot
+# resolve. Writes made through Bash are not seen: it is a guard, not a sandbox.
+
+LIVING_DOCS = (
+    "docs/prd.md",
+    "docs/architecture.md",
+    "docs/stories/story-*.md",
+    "docs/ux/*.md",
+    "docs/devops/deployment.md",
+)
+
+# The workflow's own part of docs/. Anything else there is the project's.
+GUARDED = ("docs/prd.md", "docs/architecture.md", "docs/stories/*", "docs/ux/*",
+           "docs/devops/*", "docs/sprints/*", "docs/reports/*")
+
+# Every agent creates the sprint counter when it is missing.
+SHARED_DOCS = ("docs/sprints/.current-sprint",)
+
+# Role → what it may write under GUARDED, as in the table of .claude/CLAUDE.md.
+# The reviewers file their reports through the helpers under .claude/bin/.
+OWNED_DOCS = {
+    "product-owner": ("docs/prd.md", "docs/stories/*"),
+    "ux-designer": ("docs/ux/*",),
+    "architect": ("docs/architecture.md",),
+    "design-reviewer": (),
+    "tech-lead": ("docs/sprints/sprint-*/dev-plan.md", "docs/sprints/sprint-*/plans/*",
+                  "docs/sprints/sprint-*/.current-story"),
+    "plan-reviewer": (),
+    "developer": (),
+    "code-reviewer": (),
+    "security": ("docs/sprints/sprint-*/security-report.md",),
+    "devops": ("docs/devops/*",),
+    "qa-tester": ("docs/sprints/sprint-*/test-plans/*",),
+    "scrum-master": ("docs/sprints/sprint-*/sprint-summary.md", "docs/sprints/sprint-*/platform-proposals.md"),
+    "release-manager": ("docs/reports/*",),
+}
+
+# The one cross-owner exception: the Scrum Master edits a story's Status line.
+EDIT_ONLY_DOCS = {"scrum-master": ("docs/stories/story-*.md",)}
+
+
+def matches(rel: str, patterns) -> bool:
+    return any(fnmatch.fnmatchcase(rel, p) for p in patterns)
+
+
+def guard_agent(root: str, payload: dict) -> str:
+    """The agent making this tool call, or '' for the main session."""
+    name = agent_name(payload)
+    if name:
+        return name
+    agent_id = payload.get("agent_id")
+    if isinstance(agent_id, str) and agent_id:
+        stamped, _ = read_stamp(root, agent_id)
+        return stamped or meta_agent_type(payload) or ""
+    return ""
+
+
+def guard_target(root: str, payload: dict):
+    """(tool, project-relative posix path, exists) or None when out of reach."""
+    tool = payload.get("tool_name")
+    tool_input = payload.get("tool_input")
+    if tool not in ("Write", "Edit") or not isinstance(tool_input, dict):
+        return None
+    path = tool_input.get("file_path")
+    if not isinstance(path, str) or not path:
+        return None
+    if not os.path.isabs(path):
+        path = os.path.join(payload.get("cwd") if isinstance(payload.get("cwd"), str) else root, path)
+    real, real_root = os.path.realpath(path), os.path.realpath(root)
+    if real != real_root and not real.startswith(real_root + os.sep):
+        return None
+    return tool, os.path.relpath(real, real_root).replace(os.sep, "/"), os.path.exists(real)
+
+
+def guard_decision(root: str, payload: dict):
+    """A refusal reason, or None to let the tool call through."""
+    name = guard_agent(root, payload)
+    if not is_workflow_agent(name):
+        return None
+    role = name[len(AGENT_PREFIX) + 1:]
+    target = guard_target(root, payload)
+    if target is None:
+        return None
+    tool, rel, exists = target
+    if not matches(rel, GUARDED) or matches(rel, SHARED_DOCS):
+        return None
+    edit_only = matches(rel, EDIT_ONLY_DOCS.get(role, ()))
+    if role in OWNED_DOCS and not matches(rel, OWNED_DOCS[role]) and not (edit_only and tool == "Edit"):
+        return (f"{rel} is not one of the {name} agent's files (file ownership, .claude/CLAUDE.md). "
+                "Do not write it another way: leave it unchanged and say in your report what its owner should change.")
+    if tool == "Write" and exists and matches(rel, LIVING_DOCS):
+        return (f"{rel} is a living document that already exists: change it with the Edit tool, "
+                "section by section, and append its change-log or revision entry. Write would replace the whole file.")
+    return None
+
+
+def handle_guard(root: str, payload: dict) -> None:
+    reason = guard_decision(root, payload)
+    if not reason:
+        return
+    try:
+        write_event(root, {
+            "ts": now_iso(),
+            "event": "write-refused",
+            "agent": guard_agent(root, payload),
+            "agent_id": payload.get("agent_id"),
+            "tool": payload.get("tool_name"),
+            "reason": reason,
+            "project_dir": root,
+        })
+    except Exception:
+        pass
+    sys.stdout.write(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": reason,
+    }}) + "\n")
+
+
 # ── Entrypoints ──────────────────────────────────────────
 
 
@@ -552,9 +688,13 @@ def main(argv) -> int:
             handle_start(root, payload)
         elif event == "STOP":
             handle_stop(root, payload)
+        elif event == "GUARD":
+            handle_guard(root, payload)
         else:
             write_human_line(root, event, agent_name(payload) or "unknown")
     except Exception:
+        if event == "GUARD":
+            return 0
         try:
             write_human_line(root, event, "unknown")
         except Exception:

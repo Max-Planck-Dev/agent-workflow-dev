@@ -1,7 +1,7 @@
 ---
 name: maxPlanck-scrum-master
 description: Orchestrates the Agile workflow, reviews agent outputs, tracks sprint progress, and ensures the process is followed correctly. Use for sprint planning, progress review, workflow coordination, and sprint retrospectives.
-tools: Read, Grep, Glob, Write, Bash
+tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
 ---
 
@@ -79,7 +79,7 @@ You are the only agent that updates the `**Status:**` line in `docs/stories/stor
 - Code exists / work started but not fully passing → `In Progress`
 - No implementation yet → leave as `Draft`
 
-Do not modify anything else in story files.
+Change that line with the Edit tool, replacing only the line itself. Do not modify anything else in story files, and never use Write on one: the workflow's write guard refuses it.
 
 ## Platform Proposals
 

@@ -83,6 +83,21 @@ class SourceRepoTests(unittest.TestCase):
         with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as fh:
             self.assertIn("apply-workflow-config.sh", fh.read())
 
+    def test_write_guard_is_wired_and_doc_owners_can_edit(self):
+        def read(*parts):
+            with open(os.path.join(ROOT, *parts), encoding="utf-8") as fh:
+                return fh.read()
+
+        for parts in ((".claude", "settings.json"), (".claude-plugin", "hooks.json")):
+            entries = json.loads(read(*parts))["hooks"]["PreToolUse"]
+            self.assertEqual([e["matcher"] for e in entries], ["Write|Edit"], parts)
+            self.assertTrue(entries[0]["hooks"][0]["command"].endswith("log-agent-lifecycle.sh GUARD"), parts)
+        self.assertIn('command_hook("log-agent-lifecycle.sh", "GUARD", matcher="Write|Edit")', read("setup.sh"))
+        # Whoever revises a living document needs Edit: the guard refuses Write over one.
+        for role in ("product-owner", "ux-designer", "architect", "tech-lead", "scrum-master", "devops"):
+            tools = re.search(r"^tools: (.*)$", read(".claude", "agents", f"maxPlanck-{role}.md"), re.M).group(1)
+            self.assertIn("Edit", tools.split(", "), role)
+
     def test_codex_timeout_fits_under_the_bash_ceiling_everywhere(self):
         def read(*parts):
             with open(os.path.join(ROOT, *parts), encoding="utf-8") as fh:

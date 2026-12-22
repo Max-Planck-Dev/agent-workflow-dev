@@ -1,7 +1,7 @@
 ---
 name: maxPlanck-ux-designer
 description: Designs user experience, creates wireframes as ASCII/text mockups, defines component layouts, user flows, and interaction patterns. Use for UI/UX design, wireframing, and user flow mapping.
-tools: Read, Grep, Glob, Write, Bash
+tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
 ---
 
@@ -107,7 +107,7 @@ Each design file should include:
 
 1. **Never write source code** — only design specs and wireframes
 2. Always read the relevant user story before designing
-3. **Never overwrite an existing design file** — append a `## Revision <date>` section instead (see Output Format)
+3. **Never overwrite an existing design file** — append a `## Revision <date>` section with the Edit tool instead (see Output Format); the workflow's write guard refuses a Write over an existing file in `docs/ux/`
 4. Use ASCII box-drawing characters for wireframes (┌ ─ ┐ │ └ ┘ ├ ┤ ┬ ┴ ┼)
 5. Define component hierarchy that maps to implementable UI components (framework-agnostic — the Architect will map these to the chosen frontend framework)
 6. Specify all user interactions (click, drag, hover, keyboard)
